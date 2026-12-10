@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notifications · GitHub Task Tracker</title>
+  <link rel="icon" href="icons/icon-48.png"><link rel="stylesheet" href="src/settings.css"><link rel="stylesheet" href="src/notifications.css">
+  <script type="module" src="src/notifications.js"></script><script type="module" src="src/activity-nav.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <header><div class="identity"><img src="icons/icon-48.png" width="36" height="36" alt=""><div><h1>GitHub Task Tracker</h1><p>Keep up with the PRs you’re waiting on.</p></div></div><span class="local"><span aria-hidden="true">●</span> Local to this browser</span></header>
+    <nav class="page-nav" aria-label="Extension pages"><a href="tasks.html">My tasks</a><a href="notifications.html" aria-current="page">Notifications <span class="notification-count" hidden></span></a><a href="settings.html">Labels &amp; backup</a></nav>
+    <main>
+      <div class="intro"><h2>Notifications</h2><p>New feedback and commits on the PRs you’re waiting on. Reading a notification keeps your private labels in place.</p></div>
+      <div id="notice" role="status" aria-live="polite"></div>
+      <section class="monitor-panel" aria-labelledby="monitor-heading">
+        <div><h3 id="monitor-heading">Activity monitoring</h3><p id="monitor-status" role="status">Loading…</p><p class="hint">Off by default. Checks every five minutes while Chrome is running. Uses your GitHub login; no token needed. <a href="settings.html">Choose labels to monitor</a>. <button id="show-notification-guide" class="guide-link" type="button" aria-haspopup="dialog" aria-controls="notification-guide">What triggers a notification?</button></p><p id="notification-permission" class="hint"></p><p id="monitor-cooldown" class="hint" role="status" hidden></p></div>
+        <button id="check-now" type="button">Check now</button>
+      </section>
+      <details id="monitor-errors" hidden><summary id="monitor-error-summary"></summary><ul id="monitor-error-list"></ul></details>
+      <div class="notification-toolbar"><div class="notification-filters"><button id="filter-all" type="button" aria-pressed="true">All</button><button id="filter-unread" type="button" aria-pressed="false">Unread</button><a id="clear-pr" href="notifications.html" hidden>Show all PRs</a></div><button id="mark-all-read" type="button">Mark all as read</button></div>
+      <p id="notification-summary" role="status"></p>
+      <div id="notification-list" aria-label="PR notifications"></div>
+      <p id="notification-empty" hidden></p>
+      <button id="show-more" type="button" hidden>Show more</button>
+      <footer><span>No account. No token. No server.</span><p>Keeps the latest 500 notifications in this Chrome profile. Your own feedback and recognized bots are excluded. Chrome and system notification settings control desktop alerts. Browser shutdown and device sleep delay checks; large watch lists may take multiple cycles.</p></footer>
+    </main>
+  </div>
+      <dialog id="notification-guide" class="notification-guide" aria-labelledby="notification-guide-heading">
+        <h3 id="notification-guide-heading">What triggers a notification?</h3>
+        <p>Only PRs with a private label whose <strong>Notify</strong> option is enabled are monitored.</p>
+        <ul class="notification-actions">
+          <li><strong>Submitted reviews</strong><span>Approve, Request changes, or a Comment review.</span></li>
+          <li><strong>Inline comments &amp; replies</strong><span>New comments and replies in review threads, including resolved threads.</span></li>
+          <li><strong>Conversation comments</strong><span>New comments on the PR’s Conversation tab.</span></li>
+          <li><strong>New commits by other authors</strong><span>New commit SHAs attributed to another linked GitHub author.</span></li>
+        </ul>
+        <p class="hint">Your own activity and recognized bots are excluded. Commit filtering uses the commit author, not the person who pushed; commits without a linked author are skipped. Existing commits are recorded on the first check without sending alerts. Feedback from before monitoring began does not trigger alerts.</p>
+        <form method="dialog" class="dialog-actions"><button type="submit" autofocus>Got it</button></form>
+      </dialog>
+</body>
+</html>

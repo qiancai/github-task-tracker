@@ -7,6 +7,7 @@
   <link rel="icon" href="icons/icon-48.png">
   <link rel="stylesheet" href="src/settings.css">
   <script type="module" src="src/settings.js"></script>
+  <script type="module" src="src/activity-nav.js"></script>
 </head>
 <body class="labels-page">
   <div class="shell">
@@ -14,14 +15,14 @@
       <div class="identity"><img src="icons/icon-48.png" width="36" height="36" alt=""><div><h1>GitHub Task Tracker</h1><p>A little order for your pull requests.</p></div></div>
       <span class="local"><span aria-hidden="true">●</span> Local to this browser</span>
     </header>
-    <nav class="page-nav" aria-label="Extension pages"><a href="tasks.html">My tasks</a><a href="settings.html" aria-current="page">Labels &amp; backup</a></nav>
+    <nav class="page-nav" aria-label="Extension pages"><a href="tasks.html">My tasks</a><a href="notifications.html">Notifications <span class="notification-count" hidden></span></a><a href="settings.html" aria-current="page">Labels &amp; backup</a></nav>
     <main>
       <div class="intro"><h2>Your workflow. Your labels.</h2><p>Mark what needs your attention, right in GitHub’s pull request lists.<br>These labels are personal. They won’t change the repository’s labels.</p></div>
       <div id="notice" role="status" aria-live="polite"></div>
       <div class="workspace">
         <section aria-labelledby="labels-heading">
           <div class="section-title"><h3 id="labels-heading">Private labels <span id="label-count" class="count"></span></h3><span>Up to 100 labels</span></div>
-          <p class="hint">Rename or recolor a label everywhere you’ve used it.</p>
+          <p class="hint">Rename or recolor a label everywhere you’ve used it. Monitoring is off by default. Enable Notify only for labels whose PRs you want to monitor.</p>
           <div id="labels" class="labels"></div>
           <form id="add-label" class="add-label">
             <label class="color-field"><span class="sr-only">New label color</span><input id="new-color" type="color" value="#0969da" aria-label="New label color"></label>

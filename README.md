@@ -38,6 +38,25 @@ PRs stay tracked after they close or merge. Removing the last label removes a PR
 
 Supported pages are repository PR lists, personal PR lists (including assigned, mentioned, and review-requested), and PR **Conversation** pages with a Labels sidebar on `github.com`. GitHub Enterprise domains and the **Files changed**, **Commits**, and **Checks** tabs do not have label controls.
 
+## Activity notifications
+
+Monitoring is **off by default** for every label, including new labels. PRs with ordinary private labels are not monitored, and no activity polling alarm runs when there are no matching PRs.
+
+Open **Labels & backup** and enable **Notify** beside any label whose PRs you want to watch, such as **Wait for review**. Applying that label starts monitoring; removing all monitored labels from a PR stops it. Label renames keep the same notification setting.
+
+While Chrome is running, the extension checks GitHub conversations every five minutes using your existing GitHub login. It alerts you to other people's submitted reviews, inline comments/replies, Conversation comments, and newly detected commits by other linked GitHub authors. Your own activity and recognized bots are excluded. Review comments are grouped with their review when GitHub includes their relationship in the conversation HTML. Existing feedback from before monitoring began does not trigger alerts. The first successful check establishes the commit baseline, including after upgrading to commit monitoring. New commit SHAs then trigger alerts even if their authored dates are old. Commit identity uses the primary GitHub author shown in the timeline; it does not identify who pushed the branch. Commits without a linked GitHub author are skipped because their identity cannot be compared reliably.
+
+- **Desktop alerts:** Chrome delivers notifications through your operating system. Enable Chrome notifications in your system settings; Focus / Do Not Disturb may silence banners. Click an alert to open the feedback and mark it as read.
+- **Notifications tab:** view the latest 500 notifications, filter by unread, open the specific feedback, or mark notifications as read. Reading does not remove private labels. History remains after a PR stops being monitored.
+- **My tasks:** PRs with unread feedback show a **New activity** link. The Notifications tab and extension icon display an unread count.
+- **Check status:** the Notifications tab shows recent checks and per-PR errors. **Check now** requests another cycle, including failed PRs, but cannot bypass a GitHub rate-limit cooldown. Automatic retries start at five minutes and increase up to one hour. A 429 pauses all monitoring requests, including checks triggered by reloads or new labels. The cooldown is at least five minutes, increases after repeated rate limits, and honors a longer `Retry-After` header. The Notifications tab shows when checks can resume. If you change GitHub accounts, monitoring of previously checked PRs pauses until you switch back.
+
+No GitHub tab needs to stay open. Browser shutdown, device sleep, offline periods, and Chrome scheduling can delay checks; the next successful check detects feedback since monitoring began. Each cycle checks up to 20 PRs one request at a time, at least two seconds apart, rotating through larger watch lists. Only feedback visible to your GitHub account can be detected; another reviewer's private pending review is not visible.
+
+Monitoring reads GitHub HTML, including recognized timeline pagination and thread fragments. Fragment requests allow browser cache revalidation when GitHub supplies cache validators; monitoring does not skip threads based only on previously seen comments. If GitHub changes its conversation layout, checks can require an extension update. Very large conversations (more than 100 additional fragments) produce an explicit error instead of advancing the saved activity snapshot. Notification settings and history stay local and are not included in JSON backups.
+
+After updating an existing installation, reload the extension in `chrome://extensions` and accept the added permissions if Chrome asks. The new permissions are `alarms` (background checks), `notifications` (system alerts), and `offscreen` (HTML parsing without opening tabs).
+
 ## Backup and restore
 
 Open **Labels & backup** and click **Export JSON** to save your labels, assignments, label order, and notes.
@@ -94,6 +113,10 @@ tasks.html           My tasks page
 src/tasks.js         Task filters, sorting, notes, and live updates
 src/tasks.css        My tasks styles
 src/pr-metadata.js   PR detail extraction from GitHub HTML
+notifications.html  Notification inbox
+src/activity-*.js   Monitoring, local activity state, and unread badges
+src/pr-activity.js  Conversation activity extraction and pagination
+src/offscreen.js    Hidden HTML parser for background checks
 settings.html        Label management and backup page
 src/settings.js      Settings behavior
 src/settings.css     Settings styles

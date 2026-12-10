@@ -8,11 +8,12 @@
   <link rel="stylesheet" href="src/settings.css">
   <link rel="stylesheet" href="src/tasks.css">
   <script type="module" src="src/tasks.js"></script>
+  <script type="module" src="src/activity-nav.js"></script>
 </head>
 <body>
   <div class="shell task-shell">
     <header><div class="identity"><img src="icons/icon-48.png" width="36" height="36" alt=""><div><h1>GitHub Task Tracker</h1><p>Private pull request tracking</p></div></div><span class="local"><span aria-hidden="true">●</span> Local to this browser</span></header>
-    <nav class="page-nav" aria-label="Extension pages"><a href="tasks.html" aria-current="page">My tasks</a><a href="settings.html">Labels &amp; backup</a></nav>
+    <nav class="page-nav" aria-label="Extension pages"><a href="tasks.html" aria-current="page">My tasks</a><a href="notifications.html">Notifications <span class="notification-count" hidden></span></a><a href="settings.html">Labels &amp; backup</a></nav>
     <main>
       <div class="intro"><h2>My tasks</h2><p>Your labeled PRs and private notes, across all repositories.</p></div>
       <div id="notice" role="status" aria-live="polite"></div>

@@ -510,3 +510,9 @@ dialog::backdrop {
 .labels-page .label-row .delete { width:24px; min-height:24px; padding:0; font-size:16px; }
 .labels-page .add-label { gap:7px; margin-top:12px; }
 .labels-page .add-label button,.labels-page .backup-actions button,.labels-page .backup-actions .file-button { min-height:28px; padding:3px 9px; font-size:12px; }
+
+.notification-count { display:inline-block; background:var(--wash); border-radius:10px; padding:0 6px; font-size:11px; }
+.notification-count[hidden] { display:none; }
+.label-watch { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; font-size:11px; color:var(--muted); cursor:pointer; }
+.label-watch input { accent-color:var(--blue); }
+.task-new-activity { display:inline-block; margin-top:5px; font-size:11px; font-weight:600; text-decoration:none; }

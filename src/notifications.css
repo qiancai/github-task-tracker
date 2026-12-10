@@ -1,0 +1,29 @@
+[hidden] { display:none !important; }
+.monitor-panel { display:flex; align-items:flex-start; justify-content:space-between; gap:24px; padding:20px; border:1px solid var(--line); border-radius:8px; background:var(--wash); }
+.notification-toolbar,.notification-filters { display:flex; align-items:center; gap:8px; }
+.notification-toolbar { justify-content:space-between; margin:26px 0 12px; }
+.notification-filters button[aria-pressed=true] { color:var(--blue); border-color:var(--blue); }
+#notification-summary { font-size:12px; margin-bottom:10px; }
+.notification-item { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:20px; border:1px solid var(--line); border-bottom:0; overflow-wrap:anywhere; }
+.notification-item:last-child { border-bottom:1px solid var(--line); }
+.notification-item.unread { border-left:3px solid var(--blue); background:var(--wash); }
+.notification-item>div { min-width:0; }
+.notification-title { font-weight:600; text-decoration:none; }
+.notification-title:hover { text-decoration:underline; }
+.notification-item p { font-size:12px; }
+.notification-item time { color:var(--muted); font-size:11px; }
+.notification-item .notification-excerpt { margin-top:10px; color:var(--ink); }
+#monitor-errors { margin-top:14px; color:var(--danger); }
+#notification-empty { padding:45px 20px; text-align:center; border:1px dashed var(--line); border-radius:8px; }
+#show-more { margin-top:16px; }
+@media(max-width:580px) { .monitor-panel,.notification-item { flex-direction:column; gap:12px; } .notification-toolbar { flex-wrap:wrap; } }
+
+.guide-link { display:inline; min-height:0; padding:0; border:0; border-radius:0; background:none; color:var(--blue); font:inherit; text-decoration:underline; white-space:normal; }
+.guide-link:hover { filter:none; text-decoration-thickness:2px; }
+.notification-guide { width:calc(100vw - 36px); max-width:620px; max-height:calc(100dvh - 48px); overflow:auto; }
+.notification-guide>p { font-size:12px; }
+.notification-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px 28px; list-style:none; margin:16px 0; padding:0; }
+.notification-actions li { margin:0; padding:0; font-size:12px; }
+.notification-actions strong,.notification-actions span { display:block; }
+.notification-actions span { color:var(--muted); margin-top:2px; }
+@media(max-width:580px) { .notification-actions { grid-template-columns:1fr; } }

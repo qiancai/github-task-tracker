@@ -2,6 +2,7 @@ import { validateState, MAX_IMPORT_BYTES, trackedPRKeys } from './model.js';
 
 const $ = selector => document.querySelector(selector);
 let state;
+let activity;
 let pendingImport;
 let busy = false;
 let pendingDeleteId = null;
@@ -70,7 +71,21 @@ function render() {
     const save = node('button', 'Save'); save.type = 'submit';
     const remove = node('button', '×', 'delete'); remove.type = 'button';
     remove.setAttribute('aria-label', `Delete ${label.name}`);
-    form.append(color, name, countNode, save, remove);
+    const watch = node('label', '', 'label-watch');
+    const toggle = node('input'); toggle.type = 'checkbox'; toggle.checked = Boolean(activity?.labelIds.includes(label.id));
+    toggle.dataset.watchLabel = label.id;
+    toggle.setAttribute('aria-label', `Notify on new activity for ${label.name}`);
+    watch.append(toggle, 'Notify');
+    watch.title = 'Check PRs with this label for new feedback every five minutes.';
+    toggle.addEventListener('change', async () => {
+      toggle.disabled = true;
+      try {
+        activity = await request({ type: 'watchLabel', labelId: label.id, enabled: toggle.checked });
+        notify(toggle.checked ? 'Notifications enabled. Existing feedback will not trigger alerts.' : 'Notifications disabled for this label.');
+      } catch (error) { toggle.checked = !toggle.checked; notify(error.message, true); }
+      finally { toggle.disabled = false; }
+    });
+    form.append(color, name, countNode, watch, save, remove);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       await mutate({ type: 'saveLabel', label: { id: label.id, name: name.value, color: color.value } }, 'Label saved. Your GitHub lists update automatically.');
@@ -145,7 +160,15 @@ $('#confirm-import').addEventListener('click', async () => {
 });
 
 async function initialize() {
-  try { state = await request({ type: 'get' }); render(); }
+  try { [state, activity] = await Promise.all([request({ type: 'get' }), request({ type: 'getActivity' })]); render(); }
   catch (error) { notify(error.message, true); }
 }
 initialize();
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.githubTaskTrackerActivity?.newValue) return;
+  activity = changes.githubTaskTrackerActivity.newValue;
+  for (const toggle of document.querySelectorAll('[data-watch-label]')) {
+    if (!toggle.disabled) toggle.checked = activity.labelIds.includes(toggle.dataset.watchLabel);
+  }
+});

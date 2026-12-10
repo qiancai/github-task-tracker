@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "minimum_chrome_version": "120",
   "description": "Your private labels in GitHub pull request lists and PR pages. Local storage, no account or token required.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "alarms", "notifications", "offscreen"],
   "host_permissions": ["https://github.com/*"],
   "background": { "service_worker": "src/background.js", "type": "module" },
   "content_scripts": [{
