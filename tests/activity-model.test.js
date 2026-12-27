@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityState, reconcileTargets, ingestActivity } from '../src/activity-model.js';
+import { activityState, reconcileTargets, ingestActivity, clearActivityItems } from '../src/activity-model.js';
 import { initialState } from '../src/model.js';
 
 function setup() {
@@ -78,4 +78,76 @@ test('commit baseline suppresses history, then detects other authors regardless 
   const created = ingestActivity(activity, 'demo/project#1', snapshot(events), 2000);
   assert.equal(created.length, 1); assert.equal(created[0].kind, 'commit'); assert.equal(created[0].at, 2000);
   assert.equal(ingestActivity(JSON.parse(JSON.stringify(activity)), 'demo/project#1', snapshot(events)).length, 0);
+});
+
+
+test('clearing read or unread notifications preserves monitoring and prevents replay', () => {
+  const { activity } = setup();
+  const events = [event('issuecomment-1'), event('issuecomment-2')];
+  ingestActivity(activity, 'demo/project#1', snapshot(events));
+  activity.items[0].read = true;
+  const targets = structuredClone(activity.targets);
+  activity.items = clearActivityItems(activity, [activity.items[0].id, 'already-cleared']);
+  assert.equal(activity.items.length, 1);
+  assert.equal(activity.items[0].read, false);
+  activity.items = clearActivityItems(activity, [activity.items[0].id]);
+  assert.equal(activity.items.length, 0);
+  assert.deepEqual(activity.targets, targets);
+  assert.deepEqual(activity.labelIds, ['wait-review', 'pending-engineer']);
+  assert.equal(ingestActivity(JSON.parse(JSON.stringify(activity)), 'demo/project#1', snapshot(events)).length, 0);
+  assert.equal(ingestActivity(activity, 'demo/project#1', snapshot([...events, event('issuecomment-3', 1200)])).length, 1);
+});
+
+test('invalid clear selections fail without changing notification history', () => {
+  const { activity } = setup();
+  ingestActivity(activity, 'demo/project#1', snapshot([event('issuecomment-1')]));
+  const before = structuredClone(activity);
+  for (const ids of [undefined, [], [null], [''], ['x', 1], Array(501).fill('x')]) {
+    assert.throws(() => clearActivityItems(activity, ids), /Select valid notifications/);
+    assert.deepEqual(activity, before);
+  }
+});
+
+test('issues sharing a monitored PR label receive independent comment alerts', () => {
+  const { activity, state } = setup();
+  const key = 'demo/project#issue-42';
+  state.pullRequests[key] = ['wait-review'];
+  reconcileTargets(activity, state, 1000);
+  const url = 'https://github.com/demo/project/issues/42#issuecomment-7';
+  const update = snapshot([event('issuecomment-7', 1100, { url })]);
+  const [alert] = ingestActivity(activity, key, update);
+  assert.equal(alert.key, key);
+  assert.equal(alert.url, url);
+  assert.deepEqual(ingestActivity(activity, key, update), []);
+  delete state.pullRequests[key];
+  reconcileTargets(activity, state);
+  assert.deepEqual(Object.keys(activity.targets), ['demo/project#1']);
+});
+
+test('undated HTML issue comments start quietly and only new IDs alert, even after clearing', () => {
+  const { state, activity } = setup();
+  const key = 'demo/project#issue-42';
+  state.pullRequests[key] = ['wait-review'];
+  reconcileTargets(activity, state, 1000);
+  const history = [event('issuecomment-1', null)];
+  assert.deepEqual(ingestActivity(activity, key, snapshot(history), 1200), []);
+  const current = [...history, event('issuecomment-2', null), event('issuecomment-3', null, { actor: 'me' }),
+    event('issuecomment-4', null, { bot: true })];
+  const added = ingestActivity(activity, key, snapshot(current), 1300);
+  assert.equal(added.length, 1);
+  assert.equal(added[0].at, 1300);
+  activity.items = clearActivityItems(activity, [added[0].id]);
+  assert.deepEqual(ingestActivity(activity, key, snapshot(current), 1400), []);
+});
+
+test('undated comments do not replay after pruning a long issue history', () => {
+  const { state, activity } = setup();
+  const key = 'demo/project#issue-42';
+  state.pullRequests[key] = ['wait-review'];
+  reconcileTargets(activity, state, 1000);
+  const history = Array.from({ length: 5001 }, (_, index) => event('issuecomment-' + (index + 1), null));
+  assert.deepEqual(ingestActivity(activity, key, snapshot(history), 1200), []);
+  assert.deepEqual(ingestActivity(activity, key, snapshot(history), 1300), []);
+  history.push(event('issuecomment-5002', null));
+  assert.equal(ingestActivity(activity, key, snapshot(history), 1400).length, 1);
 });

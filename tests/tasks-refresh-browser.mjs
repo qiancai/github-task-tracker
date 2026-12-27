@@ -43,7 +43,7 @@ try {
   const settled = () => tasks.locator('#task-results[aria-busy="false"]').waitFor();
   const titles = () => tasks.locator('.task-title').allTextContents();
   await settled();
-  assert.equal(requests, 28, 'Metadata sorting must still cover off-page PRs');
+  assert.equal(requests, 28, 'Metadata sorting must still cover off-page tasks');
   await tasks.locator('.task-checkbox').first().check();
   const original = await titles();
   await tasks.evaluate(() => {
@@ -85,7 +85,7 @@ try {
   assert.equal(await tasks.locator('#refresh-details').getAttribute('aria-busy'), 'true');
   assert.equal(await tasks.locator('#refresh-details').isDisabled(), true);
   assert.equal(await tasks.locator('#refresh-status').isVisible(), true);
-  assert.match(await tasks.locator('#sort-progress').textContent(), /Refreshing 0 \/ 28 PRs/);
+  assert.match(await tasks.locator('#sort-progress').textContent(), /Refreshing 0 \/ 28 tasks/);
   assert.equal(await tasks.locator('#refresh-progress').getAttribute('max'), '28');
   assert.ok(await tasks.locator('#refresh-status').evaluate(panel => {
     const button = document.querySelector('#refresh-details').getBoundingClientRect();
@@ -155,7 +155,7 @@ try {
   gate = new Promise(resolve => { release = resolve; });
   await tasks.locator('#refresh-details').click();
   assert.equal(await tasks.locator('#refresh-status').isVisible(), true);
-  assert.match(await tasks.locator('#sort-progress').textContent(), /Refreshing 0 \/ 25 PRs/);
+  assert.match(await tasks.locator('#sort-progress').textContent(), /Refreshing 0 \/ 25 tasks/);
   assert.equal(await tasks.locator('#refresh-details').isDisabled(), true);
   gate = undefined; release(); await settled();
   assert.equal(await tasks.locator('#refresh-status').isVisible(), false);

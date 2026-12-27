@@ -1,7 +1,7 @@
 import './label-order.js';
 import './label-picker.js';
 import { loadPRMetadata } from './pr-metadata.js';
-import { trackedPRKeys } from './model.js';
+import { trackedPRKeys, taskInfo, taskReference, taskKeyPattern, isIssue } from './model.js';
 
 const $ = selector => document.querySelector(selector);
 const PAGE_SIZE = 25;
@@ -17,11 +17,12 @@ function restoreCache() {
       if (!Array.isArray(entry) || entry.length !== 2) return false;
       const [key, value] = entry;
       const data = value?.data;
-      return typeof key === 'string' && /^[\w-]+\/[\w.-]+#[1-9]\d{0,9}$/.test(key)
+      return typeof key === 'string' && taskKeyPattern.test(key)
         && Number.isFinite(value?.time) && value.time >= 0 && value.time <= Date.now()
         && (!value.error || (typeof value.error === 'string' && value.error.length <= 1500))
         && data && typeof data.title === 'string' && data.title.length <= 500
         && typeof data.author === 'string' && data.author.length <= 100
+        && (!isIssue(key) || data.updatedAt === null || Number.isFinite(data.updatedAt))
         && typeof data.base === 'string' && data.base.length <= 255
         && ['open', 'closed', 'merged', 'draft', 'unknown'].includes(data.state);
     }));
@@ -55,7 +56,7 @@ let page = 1;
 let visibleKeys = [];
 let generation = 0;
 let controller;
-const sortFields = ['title', 'author', 'base'];
+const sortFields = ['title', 'author', 'base', 'updatedAt'];
 const SORT_PREFERENCE = 'githubTaskTrackerTaskSort';
 let preferredSort = readPreferredSort();
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -71,11 +72,14 @@ function readPreferredSort() {
 function readSort() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const field = hash.get('sort');
-  if (sortFields.includes(field) || field === 'repository') return { field: field === 'repository' ? '' : field, descending: hash.get('direction') === 'desc' };
-  return preferredSort;
+  const sort = sortFields.includes(field) || field === 'repository'
+    ? { field: field === 'repository' ? '' : field, descending: hash.get('direction') === 'desc' }
+    : preferredSort;
+  const unavailable = hash.get('type') === 'issue' ? 'base' : 'updatedAt';
+  return sort.field === unavailable ? { field: 'title', descending: false } : sort;
 }
 
-function changeSort(field, descending = false) {
+function changeSort(field, descending = field === 'updatedAt') {
   const hash = new URLSearchParams(location.hash.slice(1));
   preferredSort = { field, descending: Boolean(field && descending) };
   try { localStorage.setItem(SORT_PREFERENCE, JSON.stringify(preferredSort)); } catch { /* URL sorting still works if local preferences cannot be saved. */ }
@@ -87,7 +91,7 @@ function changeSort(field, descending = false) {
 }
 
 function defaultOrder(a, b) {
-  return a.split('#')[0].localeCompare(b.split('#')[0]) || Number(b.split('#')[1]) - Number(a.split('#')[1]);
+  return a.split('#')[0].localeCompare(b.split('#')[0]) || Number(taskInfo(b).number) - Number(taskInfo(a).number);
 }
 
 function fresh(key) {
@@ -131,11 +135,14 @@ function setOptions(select, entries, selected, all) {
 
 function readFilters() {
   const hash = new URLSearchParams(location.hash.slice(1));
-  return { label: hash.get('label') || '', repository: hash.get('repository') || '' };
+  const type = hash.get('type');
+  return { type: ['issue', 'pr'].includes(type) ? type : '', label: hash.get('label') || '', repository: hash.get('repository') || '' };
 }
 
 function writeFilters() {
   const hash = new URLSearchParams(location.hash.slice(1));
+  hash.delete('type');
+  if ($('#type-filter').value) hash.set('type', $('#type-filter').value);
   hash.delete('label'); hash.delete('repository');
   if ($('#label-filter').value) hash.set('label', $('#label-filter').value);
   if ($('#repo-filter').value) hash.set('repository', $('#repo-filter').value);
@@ -150,6 +157,15 @@ function render(prepared = false) {
   controller = new AbortController();
   const run = ++generation;
   const filters = readFilters();
+  const issuesOnly = filters.type === 'issue';
+  const column = issuesOnly ? 'Last updated' : 'Base branch';
+  const field = issuesOnly ? 'updatedAt' : 'base';
+  $('#context-column').dataset.sort = field;
+  $('#context-column').firstChild.textContent = column;
+  $('#context-sort').value = field;
+  $('#context-sort').textContent = column;
+  $('.task-table').classList.toggle('issues-only', issuesOnly);
+  $('#column-help').textContent = issuesOnly ? 'Last updated shows the GitHub update date in your local time zone.' : 'Base branch is the merge target.';
   const sort = readSort();
   $('#sort-field').value = sort.field;
   $('#sort-direction').disabled = !sort.field;
@@ -159,11 +175,13 @@ function render(prepared = false) {
     button.parentElement.setAttribute('aria-sort', active ? (sort.descending ? 'descending' : 'ascending') : 'none');
     button.querySelector('span').textContent = active ? (sort.descending ? ' ↓' : ' ↑') : ' ↕';
   }
+  $('#type-filter').value = filters.type;
   const allKeys = trackedPRKeys(state);
   const repositories = [...new Set(allKeys.map(key => key.split('#')[0]))].sort();
   setOptions($('#label-filter'), state.labels.map(label => [label.id, label.name]), filters.label, 'All labels');
   setOptions($('#repo-filter'), repositories.map(repository => [repository, repository]), filters.repository, 'All repositories');
-  const keys = allKeys.filter(key => (!filters.label || (state.pullRequests[key] || []).includes(filters.label)) && (!filters.repository || key.split('#')[0] === filters.repository))
+  const keys = allKeys.filter(key => (!filters.type || (isIssue(key) ? 'issue' : 'pr') === filters.type)
+    && (!filters.label || (state.pullRequests[key] || []).includes(filters.label)) && (!filters.repository || key.split('#')[0] === filters.repository))
     .sort(defaultOrder);
   // Show cached rows immediately; refresh every matching PR before finalizing a metadata sort.
   const refreshingSort = sort.field && !prepared && keys.some(key => !fresh(key));
@@ -172,7 +190,8 @@ function render(prepared = false) {
     const right = cache.get(b)?.data?.[sort.field];
     // Missing values remain last in either direction, with deterministic ties.
     if (!left || !right) return left ? -1 : right ? 1 : defaultOrder(a, b);
-    return collator.compare(left, right) * (sort.descending ? -1 : 1) || defaultOrder(a, b);
+    const difference = sort.field === 'updatedAt' ? left - right : collator.compare(left, right);
+    return difference * (sort.descending ? -1 : 1) || defaultOrder(a, b);
   });
   const pages = Math.max(1, Math.ceil(keys.length / PAGE_SIZE));
   page = Math.min(page, pages);
@@ -182,17 +201,18 @@ function render(prepared = false) {
   selectionScope = scope;
   for (const key of selectedKeys) if (!visibleKeys.includes(key)) selectedKeys.delete(key);
   const repoCount = new Set(keys.map(key => key.split('#')[0])).size;
-  $('#task-count').textContent = `${keys.length} PR${keys.length === 1 ? '' : 's'} across ${repoCount} repositor${repoCount === 1 ? 'y' : 'ies'}`;
+  $('#task-count').textContent = `${keys.length} task${keys.length === 1 ? '' : 's'} across ${repoCount} repositor${repoCount === 1 ? 'y' : 'ies'}`;
   const fragment = document.createDocumentFragment();
   $('#empty-tasks').hidden = keys.length > 0;
-  $('#empty-tasks').textContent = allKeys.length ? 'No tasks match these filters. Clear filters to see all labeled PRs.' : 'No tracked PRs yet. Add a private label to a PR on GitHub to start tracking it here.';
+  $('#empty-tasks').textContent = allKeys.length ? 'No tasks match these filters. Clear filters to see all labeled tasks.' : 'No tracked tasks yet. Add a private label to a PR or issue on GitHub to start tracking it here.';
   $('#task-pagination').hidden = pages <= 1;
   $('#page-count').textContent = `Page ${page} of ${pages}`;
   $('#previous-page').disabled = page === 1;
   $('#next-page').disabled = page === pages;
   const rows = new Map();
   for (const key of visibleKeys) {
-    const [repository, number] = key.split('#');
+    const { repository, number, issue, url } = taskInfo(key);
+    const referenceText = taskReference(key);
     const row = node('tr');
     row.dataset.key = key;
     row.dataset.selected = String(selectedKeys.has(key));
@@ -200,7 +220,7 @@ function render(prepared = false) {
     const checkbox = node('input');
     checkbox.type = 'checkbox';
     checkbox.className = 'task-checkbox';
-    checkbox.setAttribute('aria-label', `Select ${key}`);
+    checkbox.setAttribute('aria-label', `Select ${referenceText}`);
     checkbox.checked = selectedKeys.has(key);
     checkbox.disabled = applying;
     checkbox.addEventListener('change', () => {
@@ -209,8 +229,8 @@ function render(prepared = false) {
     });
     selection.append(checkbox);
     const pr = node('td', '', 'task-pr-cell');
-    const title = node('a', `PR #${number}`, 'task-title');
-    title.href = `https://github.com/${repository}/pull/${number}`;
+    const title = node('a', `${issue ? 'Issue' : 'PR'} #${number}`, 'task-title');
+    title.href = url;
     title.target = '_blank'; title.rel = 'noreferrer';
     const heading = node('div', '', 'task-heading');
     const status = node('span', 'Loading', 'task-state');
@@ -220,8 +240,11 @@ function render(prepared = false) {
     files.title = `View changed files for ${key}`;
     files.setAttribute('aria-label', files.title);
     const reference = node('span', '', 'task-reference');
-    reference.append(node('span', repository, 'task-repository'), node('span', `#${number}`, 'task-number'), status);
-    heading.append(files, ' ', title, ' ', reference);
+    const numberLabel = node('span', `${issue ? 'Issue ' : ''}#${number}`, 'task-number');
+    numberLabel.hidden = true;
+    reference.append(node('span', repository, 'task-repository'), numberLabel, status);
+    if (!issue) heading.append(files, ' ');
+    heading.append(title, ' ', reference);
     const error = node('p', '', 'task-error');
     const retry = node('button', 'Retry details', 'task-retry');
     retry.type = 'button'; retry.hidden = true;
@@ -229,7 +252,7 @@ function render(prepared = false) {
     pr.append(heading, error, retry);
     const author = node('td', '', 'task-author-cell'); author.dataset.heading = 'Author';
     const authorName = node('span', 'Loading…', 'author-name'); author.append(authorName);
-    const base = node('td', '', 'task-base-cell'); base.dataset.heading = 'Base branch';
+    const base = node('td', '', 'task-base-cell'); base.dataset.heading = column;
     const baseName = node('span', 'Loading…', 'base-name'); base.append(baseName);
     const labels = node('td', '', 'task-labels-cell'); labels.dataset.heading = 'Private labels';
     const tags = node('div', '', 'task-labels');
@@ -242,7 +265,7 @@ function render(prepared = false) {
     add.setAttribute('aria-haspopup', 'dialog');
     add.setAttribute('aria-controls', 'add-labels-dialog');
     add.setAttribute('aria-expanded', 'false');
-    add.setAttribute('aria-label', `Edit private labels for ${key}`);
+    add.setAttribute('aria-label', `Edit private labels for ${referenceText}`);
     add.title = 'Edit private labels';
     add.disabled = applying;
     add.addEventListener('click', () => openLabelDialog([key], add));
@@ -254,12 +277,12 @@ function render(prepared = false) {
     note.type = 'button';
     note.dataset.empty = String(!text);
     note.title = text || 'Add a private note';
-    note.setAttribute('aria-label', `${text ? 'Edit' : 'Add'} note for ${key}`);
+    note.setAttribute('aria-label', `${text ? 'Edit' : 'Add'} note for ${referenceText}`);
     note.addEventListener('click', () => openNoteEditor(key));
     notes.append(note);
     row.append(selection, pr, author, base, labels, notes);
     fragment.append(row);
-    const elements = { title, status, authorName, baseName, error, retry, number };
+    const elements = { issue, issuesOnly, numberLabel, title, status, authorName, baseName, error, retry, number };
     rows.set(key, elements);
     if (cache.has(key)) updateRow(elements, cache.get(key));
   }
@@ -285,9 +308,9 @@ function showRefreshProgress(done, total) {
   button.disabled = busy;
   button.dataset.loading = String(busy);
   button.setAttribute('aria-busy', String(busy));
-  button.title = busy ? 'Refreshing PR details…' : 'Refresh details';
+  button.title = busy ? 'Refreshing task details…' : 'Refresh details';
   $('#refresh-status').hidden = !busy;
-  $('#sort-progress').textContent = busy ? `Refreshing ${done} / ${total} PRs…` : '';
+  $('#sort-progress').textContent = busy ? `Refreshing ${done} / ${total} tasks…` : '';
   $('#refresh-progress').max = Math.max(1, total);
   $('#refresh-progress').value = done;
   positionRefreshStatus();
@@ -310,7 +333,7 @@ function openNoteEditor(key) {
   if (savingNote || $('#note-dialog').open) return;
   noteKey = key;
   noteOriginal = state.notes[key] || '';
-  $('#note-target').textContent = key;
+  $('#note-target').textContent = taskReference(key);
   $('#note-text').value = noteOriginal;
   $('#note-error').textContent = '';
   updateNoteEditor();
@@ -321,7 +344,7 @@ function openNoteEditor(key) {
 function updateNoteEditor() {
   const tracked = trackedPRKeys(state).includes(noteKey);
   const changed = (state.notes[noteKey] || '') !== noteOriginal;
-  $('#note-conflict').textContent = !tracked ? 'This PR is no longer tracked. Close the note editor.' : changed ? 'This note changed in another tab. Copy any draft you need before loading the latest note.' : '';
+  $('#note-conflict').textContent = !tracked ? 'This task is no longer tracked. Close the note editor.' : changed ? 'This note changed in another tab. Copy any draft you need before loading the latest note.' : '';
   $('#reload-note').hidden = !tracked || !changed || savingNote;
   $('#save-note').disabled = savingNote || !tracked || changed || $('#note-text').value === noteOriginal;
   $('#cancel-note').disabled = savingNote;
@@ -388,8 +411,8 @@ function openLabelDialog(keys, anchor) {
   $('#create-label-toggle').hidden = false;
   $('#create-label-toggle').setAttribute('aria-expanded', 'false');
   $('#add-labels-error').textContent = '';
-  $('#add-labels-title').textContent = `My private labels${keys.length === 1 ? '' : ' · ' + keys.length + ' PRs'}`;
-  $('#add-labels-target').textContent = keys.length === 1 ? keys[0] : `${keys.length} selected PRs. This selection is fixed until you close the dialog.`;
+  $('#add-labels-title').textContent = `My private labels${keys.length === 1 ? '' : ' · ' + keys.length + ' tasks'}`;
+  $('#add-labels-target').textContent = keys.length === 1 ? taskReference(keys[0]) : `${keys.length} selected tasks. This selection is fixed until you close the dialog.`;
   renderLabelChoices();
   panel.style.top = '12px'; panel.style.left = '12px';
   panel.show();
@@ -426,7 +449,7 @@ function renderLabelChoices() {
     function updateCoverage() {
       const action = dialogChanges.has(label.id) ? (dialogChanges.get(label.id) ? 'add to all' : 'remove from all') : '';
       coverage.textContent = `${count}/${targetKeys.length}${action ? (dialogChanges.get(label.id) ? ' +' : ' −') : ''}`;
-      coverage.title = `${count}/${targetKeys.length} PRs${action ? ' · ' + action : ''}`;
+      coverage.title = `${count}/${targetKeys.length} tasks${action ? ' · ' + action : ''}`;
       coverage.setAttribute('aria-label', coverage.title);
       coverage.hidden = targetKeys.length === 1;
     }
@@ -544,7 +567,7 @@ function tag(key, label) {
   });
   const remove = node('button', '×');
   remove.type = 'button';
-  remove.setAttribute('aria-label', `Remove ${label.name} from ${key}`);
+  remove.setAttribute('aria-label', `Remove ${label.name} from ${taskReference(key)}`);
   const operationId = `${key}:${label.id}`;
   remove.dataset.removal = operationId;
   remove.disabled = applying || removing.has(operationId);
@@ -568,12 +591,19 @@ function tag(key, label) {
 
 function updateRow(row, entry) {
   const data = entry.data;
-  row.title.textContent = data?.title || `PR #${row.number}`;
+  row.numberLabel.hidden = !data?.title;
+  row.title.textContent = data?.title || `${row.issue ? 'Issue' : 'PR'} #${row.number}`;
   row.authorName.textContent = data?.author || 'Unavailable';
-  row.baseName.textContent = data?.base || 'Unavailable';
+  if (row.issuesOnly) {
+    const date = Number.isFinite(data?.updatedAt) ? new Date(data.updatedAt) : null;
+    row.baseName.textContent = date ? date.toLocaleDateString('sv-SE') : '—';
+    row.baseName.title = date ? date.toLocaleString() : 'Update time unavailable';
+  } else {
+    row.baseName.textContent = row.issue ? '—' : data?.base || 'Unavailable';
+  }
   row.status.dataset.state = data?.state || 'unknown';
   row.status.textContent = data ? ({ open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft', unknown: 'Unknown' })[data.state] : 'Unavailable';
-  row.error.textContent = entry.error || (data && (!data.author || !data.base) ? 'Some PR details are unavailable. Open the PR to verify them.' : '');
+  row.error.textContent = entry.error || (data && (!data.author || (!row.issue && !data.base)) ? 'Some details are unavailable. Open the GitHub page to verify them.' : '');
   row.retry.hidden = !row.error.textContent;
 }
 
@@ -588,7 +618,7 @@ async function loadRows(keys, rows, run, abort, progress, reuse = false) {
         try { entry = { data: await loadPRMetadata(key, abort.signal), time: Date.now() }; }
         catch (error) {
           if (abort.signal.aborted) return;
-          const message = error.name === 'TimeoutError' ? 'Loading timed out. Open the PR or retry.' : error.message;
+          const message = error.name === 'TimeoutError' ? 'Loading timed out. Open the GitHub page or retry.' : error.message;
           entry = { data: entry?.data, error: entry?.data ? `Could not refresh. Showing last loaded details. ${message}` : message, time: Date.now() };
         }
         if (abort.signal.aborted || run !== generation) return;
@@ -603,16 +633,17 @@ async function loadRows(keys, rows, run, abort, progress, reuse = false) {
   await Promise.all(Array.from({ length: Math.min(keys.length, 4) }, () => worker()));
 }
 
+$('#type-filter').addEventListener('change', writeFilters);
 $('#label-filter').addEventListener('change', writeFilters);
 $('#repo-filter').addEventListener('change', writeFilters);
 $('#clear-filters').addEventListener('click', () => {
-  $('#label-filter').value = ''; $('#repo-filter').value = ''; writeFilters();
+  $('#type-filter').value = ''; $('#label-filter').value = ''; $('#repo-filter').value = ''; writeFilters();
 });
 $('#sort-field').addEventListener('change', () => changeSort($('#sort-field').value));
 $('#sort-direction').addEventListener('click', () => { const sort = readSort(); changeSort(sort.field, !sort.descending); });
 for (const button of document.querySelectorAll('[data-sort]')) button.addEventListener('click', () => {
   const sort = readSort();
-  changeSort(button.dataset.sort, sort.field === button.dataset.sort && !sort.descending);
+  changeSort(button.dataset.sort, sort.field === button.dataset.sort ? !sort.descending : undefined);
 });
 $('#refresh-details').addEventListener('click', () => { expireDetails(readSort().field ? [...cache.keys()] : visibleKeys); render(); });
 $('#previous-page').addEventListener('click', () => { page--; render(); });

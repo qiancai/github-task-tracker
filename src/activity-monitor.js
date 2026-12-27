@@ -1,5 +1,6 @@
+import { taskReference } from './model.js';
 import { loadPRActivity } from './pr-activity.js';
-import { ACTIVITY_KEY, activityState, reconcileTargets, ingestActivity, actionText } from './activity-model.js';
+import { ACTIVITY_KEY, activityState, reconcileTargets, ingestActivity, actionText, clearActivityItems } from './activity-model.js';
 
 import { POLL_MINUTES, REQUEST_GAP_MS, rateLimitError, cooldownDeadline } from './activity-rate-limit.js';
 
@@ -30,7 +31,7 @@ export function createActivityMonitor({ serialize, readState, ensureStorageAcces
   async function reader(key, token) {
     if (!creating) creating = (async () => {
       const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [chrome.runtime.getURL('offscreen.html')] });
-      if (!contexts.length) await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: 'Read GitHub PR conversation HTML for locally enabled activity notifications.' });
+      if (!contexts.length) await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['DOM_PARSER'], justification: 'Read GitHub PR and issue conversation HTML for locally enabled activity notifications.' });
     })().finally(() => { creating = undefined; });
     await creating;
     const throttledFetch = async (url, options) => {
@@ -50,7 +51,7 @@ export function createActivityMonitor({ serialize, readState, ensureStorageAcces
       // Check again after waiting: label settings may have changed in another tab.
       const active = await serialize(async () => (await read()).targets[key]?.token === token);
       if (!active) {
-        const error = new Error('This PR is no longer monitored.');
+        const error = new Error('This task is no longer monitored.');
         error.canceled = true;
         throw error;
       }
@@ -69,8 +70,8 @@ export function createActivityMonitor({ serialize, readState, ensureStorageAcces
     try {
       if (await chrome.notifications.getPermissionLevel() !== 'granted') throw new Error('System notifications are disabled. Enable Chrome notifications in your system settings.');
       await chrome.notifications.create(item.id, { type: 'basic', iconUrl: 'icons/icon-128.png',
-        title: `${item.key} · ${item.kind === 'commit' ? 'New commit' : 'New feedback'}`,
-        message: `${item.actor} ${actionText(item.kind)}${item.count ? ` (${item.count} inline comment${item.count === 1 ? '' : 's'})` : ''}.\n${item.title}` });
+        title: `${taskReference(item.key)} · ${item.kind === 'commit' ? 'New commit' : 'New feedback'}`,
+        message: `${item.actor} ${actionText(item.kind, item.key)}${item.count ? ` (${item.count} inline comment${item.count === 1 ? '' : 's'})` : ''}.\n${item.title}` });
     } catch (error) {
       await serialize(async () => { const data = await read(); data.notificationError = error.message; await save(data); });
     }
@@ -160,6 +161,7 @@ export function createActivityMonitor({ serialize, readState, ensureStorageAcces
       await ensureStorageAccess();
       const data = await read();
       if (message.type === 'getActivity') return data;
+      let clearedIds = [];
       if (message.type === 'watchLabel') {
         const state = await readState();
         if (!state.labels.some(label => label.id === message.labelId) || typeof message.enabled !== 'boolean') throw new Error('Choose an existing label and a valid notification setting.');
@@ -169,8 +171,14 @@ export function createActivityMonitor({ serialize, readState, ensureStorageAcces
       } else if (message.type === 'readActivity') {
         if (message.id !== undefined && typeof message.id !== 'string') throw new Error('Invalid notification.');
         for (const item of data.items) if (message.id === undefined || item.id === message.id) item.read = true;
+      } else if (message.type === 'clearActivity') {
+        const remaining = clearActivityItems(data, message.ids);
+        const kept = new Set(remaining.map(item => item.id));
+        clearedIds = data.items.filter(item => !kept.has(item.id)).map(item => item.id);
+        data.items = remaining;
       } else throw new Error('Unknown activity operation.');
       await save(data);
+      await Promise.all(clearedIds.map(id => chrome.notifications.clear(id).catch(() => {})));
       if (message.type === 'watchLabel') await syncAlarm(data);
       if (message.type === 'watchLabel' && message.enabled) setTimeout(() => { void check().catch(reportFailure); }, 0);
       return data;

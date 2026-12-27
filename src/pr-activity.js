@@ -1,9 +1,8 @@
-import { normalizeKey } from './model.js';
-import { parsePRMetadata } from './pr-metadata.js';
+import { normalizeKey, taskInfo } from './model.js';
+import { githubLogin, readTaskDocument } from './pr-metadata.js';
 
 export function prURL(key) {
-  const [repo, number] = normalizeKey(key).split('#');
-  return `https://github.com/${repo}/pull/${number}`;
+  return taskInfo(key).url;
 }
 
 // Only follow GitHub's read-only timeline/thread fragments for this repository.
@@ -23,6 +22,64 @@ export function activityFragmentURL(value, key) {
   return allowed ? url.href : null;
 }
 
+// GitHub renders the first and last timeline windows together. They can overlap.
+function issueActivity(doc, issue, key) {
+  const events = new Map();
+  const base = prURL(key);
+  const pages = [issue.timelineItems, issue.backTimelineItems].filter(Boolean);
+  for (const page of pages) {
+    if (!Array.isArray(page.edges)) throw new Error('GitHub’s issue timeline was not recognized.');
+    for (const { node } of page.edges) {
+      if (node?.__typename !== 'IssueComment') continue;
+      const at = Date.parse(node.createdAt);
+      const actor = node.author?.login;
+      if (!actor || !Number.isFinite(at) || !/^[1-9]\d*$/.test(node.databaseId)) {
+        throw new Error('A GitHub issue comment could not be read.');
+      }
+      const id = `issuecomment-${node.databaseId}`;
+      const bot = node.author.__typename === 'Bot' || /\[bot\]$/i.test(actor) || node.author.profileUrl?.startsWith('https://github.com/apps/');
+      events.set(id, { id, actor, at, bot: Boolean(bot), kind: 'comment', reviewId: null,
+        summary: (node.body || '').replace(/\s+/g, ' ').trim().slice(0, 350), url: `${base}#${id}` });
+    }
+  }
+
+  const timeline = doc.querySelector('[data-testid="issue-timeline-container"], #issue-timeline');
+  if (!pages.length && !timeline && issue.totalCommentsCount !== 0 && !doc.querySelector('[data-testid="issue-viewer-comments-container"]')) {
+    throw new Error('GitHub’s issue timeline was not recognized.');
+  }
+  for (const header of timeline?.querySelectorAll('[data-testid="comment-header"]') || []) {
+    const id = header.id;
+    if (events.has(id)) continue;
+    const link = header.querySelector('a[data-testid="avatar-link"], a.author');
+    const actor = githubLogin(link);
+    if (!/^issuecomment-\d+$/.test(id) || !actor) throw new Error('A GitHub issue comment could not be read.');
+    const time = header.querySelector('relative-time[datetime], time[datetime]');
+    const at = Date.parse(time?.getAttribute('datetime'));
+    const bot = /^(?:https:\/\/github\.com)?\/apps\//.test(link.getAttribute('href')) || /\[bot\]$/i.test(actor)
+      || [...header.querySelectorAll('[data-component="Label"]')].some(label => /^bot$/i.test(label.textContent.trim()));
+    const body = header.closest('[data-testid^="comment-viewer-outer-box-"]')?.querySelector('[data-testid="markdown-body"]');
+    events.set(id, { id, actor, at: Number.isFinite(at) ? at : null, bot, kind: 'comment', reviewId: null,
+      summary: (body?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 350), url: `${base}#${id}` });
+  }
+
+  // Only follow GitHub's own pagination control, never a link in a comment.
+  const next = doc.querySelector('[data-testid="timeline-crawler-pagination"] a[rel~="next"]');
+  const fragments = [];
+  if (next) {
+    const url = new URL(next.getAttribute('href'), base);
+    if (url.origin !== 'https://github.com' || url.username || url.password || url.hash
+      || url.pathname.toLowerCase() !== new URL(base).pathname || !/^\?timeline_page=[1-9]\d*$/.test(url.search)) {
+      throw new Error('Unexpected GitHub issue pagination link.');
+    }
+    fragments.push(base + url.search);
+  } else if (doc.querySelector('[data-testid^="issue-timeline-load-more-count"]')
+    || (issue.timelineItems?.pageInfo?.hasNextPage && !Number.isInteger(issue.totalCommentsCount)
+      && !issue.backTimelineItems)) {
+    throw new Error('GitHub did not provide the next issue timeline page.');
+  }
+  return { events: [...events.values()], fragments, fragmentReviews: {}, commentCount: issue.totalCommentsCount };
+}
+
 export function parseActivityHTML(html, key, fragment = false) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   let metadata;
@@ -30,13 +87,15 @@ export function parseActivityHTML(html, key, fragment = false) {
   if (!fragment) {
     viewer = doc.querySelector('meta[name="user-login"]')?.content?.trim();
     if (!viewer) throw new Error('Sign in to GitHub in this Chrome profile, then check again.');
-    metadata = parsePRMetadata(html, key);
+    const task = readTaskDocument(doc, key);
+    metadata = task.metadata;
+    if (task.issue) return { metadata, viewer, ...issueActivity(doc, task.issue, key) };
     if (!doc.querySelector('.js-discussion, .discussion-timeline, .js-timeline-item, #js-timeline-progressive-loader, rails-partial[data-partial-name*="Timeline"]')) {
       throw new Error('GitHub’s conversation layout was not recognized. Monitoring needs an extension update.');
     }
   }
   if (fragment && !doc.querySelector('.js-timeline-item, .TimelineItem, .js-comment, review-thread-collapsible, turbo-frame')) {
-    throw new Error('A GitHub conversation fragment could not be read completely. Open the PR to check access.');
+    throw new Error('A GitHub conversation fragment could not be read completely. Open the GitHub page to check access.');
   }
   const events = new Map();
   for (const element of doc.querySelectorAll('[id^="issuecomment-"], [id^="pullrequestreview-"], [id^="discussion_r"]')) {
@@ -109,30 +168,43 @@ export async function loadPRActivity(key, fetcher = fetch, parser = parseActivit
   const base = prURL(key);
   async function read(url, fragment) {
     const response = await fetcher(url, { credentials: 'include', cache: fragment ? 'no-cache' : 'no-store', headers: { Accept: 'text/html' }, signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}. Open the PR to check access, then retry.`);
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}. Open the GitHub page to check access, then retry.`);
     const final = new URL(response.url || url);
     const expected = new URL(url);
-    if (final.origin !== expected.origin || final.pathname.replace(/\/$/, '').toLowerCase() !== expected.pathname.toLowerCase() || final.search !== expected.search) throw new Error('GitHub redirected the activity request. Open the PR to check your login and access.');
+    if (final.origin !== expected.origin || final.pathname.replace(/\/$/, '').toLowerCase() !== expected.pathname.toLowerCase() || final.search !== expected.search) throw new Error('GitHub redirected the activity request. Open the GitHub page to check your login and access.');
     const result = await parser(await response.text(), key, fragment);
     return result;
   }
   const first = await read(base, false);
+  const issue = taskInfo(key).issue;
   const events = new Map(first.events.map(event => [event.id, event]));
+  let commentCount = first.commentCount ?? 0;
   const pending = first.fragments.map(url => ({ url, reviewId: first.fragmentReviews[url] }));
   const visited = new Set();
   while (pending.length) {
     const { url, reviewId } = pending.shift();
-    if (visited.has(url)) continue;
-    if (visited.size >= 100) throw new Error('This PR has too many conversation pages to check completely. Monitoring has not advanced.');
+    if (visited.has(url)) {
+      if (issue) throw new Error('GitHub repeated an issue timeline page.');
+      continue;
+    }
+    if (visited.size >= 100) throw new Error('This task has too many conversation pages to check completely. Monitoring has not advanced.');
     visited.add(url);
-    const part = await read(url, true);
+    // Issue pagination returns complete pages, including the signed-in user and issue identity.
+    const part = await read(url, !issue);
+    if (issue && part.viewer.toLowerCase() !== first.viewer.toLowerCase()) {
+      throw new Error('GitHub account changed while reading the issue timeline.');
+    }
+    if (issue) commentCount = Math.max(commentCount, part.commentCount ?? 0);
     for (const event of part.events) {
       if (!event.reviewId && event.kind === 'reply' && reviewId) event.reviewId = reviewId;
       if (!events.has(event.id)) events.set(event.id, event);
     }
-    pending.push(...part.fragments.filter(next => !visited.has(next)).map(next => ({ url: next, reviewId: part.fragmentReviews[next] || reviewId })));
+    pending.push(...part.fragments.filter(next => issue || !visited.has(next)).map(next => ({ url: next, reviewId: part.fragmentReviews[next] || reviewId })));
     // Keep the worker alive while a long conversation is being paginated.
     if (globalThis.chrome?.runtime) await chrome.runtime.sendMessage({ scope: 'github-task-tracker-activity-progress' }).catch(() => {});
+  }
+  if (issue && events.size < commentCount) {
+    throw new Error(`GitHub returned only ${events.size} of ${commentCount} issue comments. Monitoring has not advanced.`);
   }
   return { viewer: first.viewer, title: first.metadata.title, events: [...events.values()] };
 }

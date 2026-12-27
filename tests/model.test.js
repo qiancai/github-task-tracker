@@ -275,3 +275,16 @@ test('batch addition rejects removals without changing the input', () => {
     assert.deepEqual(applyOperation(before, { ...operation, removeLabelIds }).pullRequests['a/b#1'], ['wait-review', 'pending-self']);
   }
 });
+
+test('mixed backups preserve issue notes and legacy PR keys through bulk edits', () => {
+  const issue = 'demo/project#issue-42';
+  const pr = 'demo/project#41';
+  const state = validateState({ ...initialState(), pullRequests: { [issue]: ['wait-review'], [pr]: ['pending-self'] },
+    notes: { [issue]: 'Follow up' } });
+  const updated = applyOperation(state, { type: 'updateLabelsOnPRs', keys: [issue, pr], labelIds: ['ready-merge'] });
+  assert.deepEqual(validateState(JSON.parse(JSON.stringify(updated))), updated);
+  assert.deepEqual(updated.pullRequests[issue], ['wait-review', 'ready-merge']);
+  assert.equal(updated.notes[issue], 'Follow up');
+  assert.throws(() => normalizeKey('demo/project#issue-0'));
+  assert.throws(() => normalizeKey('demo/project#issue-42/files'));
+});

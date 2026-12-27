@@ -9,6 +9,7 @@ test('background alarms restore monitoring, dispatch desktop alerts, persist rea
   core.pullRequests = { 'demo/project#1': ['wait-review'], 'demo/project#2': ['pending-self'] };
   const initial = activityState(); reconcileTargets(initial, core);
   const stored = { [ACTIVITY_KEY]: initial };
+  const dismissed = [];
   const alarms = []; const clicks = []; const startups = []; const desktops = []; const tabs = [];
   const fetchedURLs = [];
   let clock = Date.now();
@@ -35,7 +36,7 @@ test('background alarms restore monitoring, dispatch desktop alerts, persist rea
     alarms: { clear: async () => { alarm = undefined; }, get: async () => alarm, create: async (name, options) => { alarm = { name, ...options }; }, onAlarm: { addListener: fn => alarms.push(fn) } },
     notifications: {
       getPermissionLevel: async () => 'granted', create: async (id, options) => { desktops.push({ id, options }); },
-      clear: async () => {}, onClicked: { addListener: fn => clicks.push(fn) }
+      clear: async id => { dismissed.push(id); }, onClicked: { addListener: fn => clicks.push(fn) }
     },
     tabs: { create: async tab => tabs.push(tab) }
   };
@@ -129,5 +130,14 @@ test('background alarms restore monitoring, dispatch desktop alerts, persist rea
   startups[0]();
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(requests, recoveredCount, 'Worker startup must not poll PRs checked less than five minutes ago');
+
+  const targetsBeforeClear = structuredClone(stored[ACTIVITY_KEY].targets);
+  const historyId = stored[ACTIVITY_KEY].items[0].id;
+  const cleared = await monitor.operation({ type: 'clearActivity', ids: [historyId] });
+  assert.equal(cleared.items.length, 0);
+  assert.deepEqual(cleared.targets, targetsBeforeClear);
+  assert.ok(dismissed.includes(historyId), 'Clearing should also dismiss any remaining desktop alert');
+  await assert.rejects(monitor.operation({ type: 'clearActivity', ids: [] }), /Select valid/);
+  assert.deepEqual((await monitor.operation({ type: 'getActivity' })).items, []);
 
 });

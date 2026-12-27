@@ -27,3 +27,21 @@
 .notification-actions strong,.notification-actions span { display:block; }
 .notification-actions span { color:var(--muted); margin-top:2px; }
 @media(max-width:580px) { .notification-actions { grid-template-columns:1fr; } }
+
+.notification-selection { display:flex; align-items:center; gap:14px; margin:0 0 14px; padding:10px 0; font-size:12px; }
+.notification-selection label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.notification-selection>span { color:var(--muted); }
+.notification-selection>button { margin-left:auto; }
+.notification-select { flex:none; margin:4px 0 0; accent-color:var(--blue); }
+.notification-selection input { accent-color:var(--blue); }
+.notification-content { flex:1; }
+.notification-item-actions { display:flex; flex-wrap:wrap; gap:6px; flex:none; }
+.notification-meta-line { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:3px; }
+.notification-status { color:var(--muted); font-size:11px; }
+.notification-item.unread .notification-status { color:var(--blue); font-weight:600; }
+@media(max-width:580px) {
+  .notification-item { display:grid; grid-template-columns:16px minmax(0,1fr); gap:10px; }
+  .notification-item-actions { grid-column:2; }
+  .notification-toolbar { gap:10px; }
+  .notification-filters { flex-wrap:wrap; }
+}

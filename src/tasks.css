@@ -21,6 +21,8 @@
 .task-table th:nth-child(2) { width:calc(52% - 36px); }
 .task-table th:nth-child(3) { width:10%; }
 .task-table th:nth-child(4) { width:7%; padding-left:8px; padding-right:8px; font-size:11px; }
+.task-table.issues-only th:nth-child(2) { width:calc(48% - 36px); }
+.task-table.issues-only th:nth-child(4) { width:11%; }
 .task-table th:nth-child(5) { width:24%; }
 .task-table th:nth-child(6) { width:7%; }
 .task-table td { vertical-align:top; padding:6px 10px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }

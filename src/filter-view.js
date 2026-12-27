@@ -7,25 +7,30 @@
   }
 
   function listRepository() {
-    const match = location.pathname.match(/^\/([\w-]+)\/([\w.-]+)\/pulls\/?$/);
+    const match = location.pathname.match(/^\/([\w-]+)\/([\w.-]+)\/(?:pulls|issues)\/?$/);
     return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
   }
 
   function isList() {
-    return Boolean(listRepository()) || /^\/pulls(?:\/(?:assigned|mentioned|review-requested))?\/?$/.test(location.pathname);
+    return Boolean(listRepository()) || /^\/issues(?:\/[\w-]+)?\/?$/.test(location.pathname) || /^\/pulls(?:\/(?:assigned|mentioned|review-requested))?\/?$/.test(location.pathname);
+  }
+
+  function taskKey(path) {
+    const match = path.match(/^\/([\w-]+)\/([\w.-]+)\/(pull|issues)\/([1-9]\d{0,9})\/?$/);
+    return match ? `${match[1]}/${match[2]}#${match[3] === 'issues' ? 'issue-' : ''}${match[4]}`.toLowerCase() : null;
   }
 
   function collectRows() {
     const found = [];
     const seen = new Set();
-    for (const anchor of document.querySelectorAll('a[href*="/pull/"]')) {
+    for (const anchor of document.querySelectorAll('a[href*="/pull/"], a[href*="/issues/"]')) {
       const url = new URL(anchor.href, location.href);
-      const match = url.origin === location.origin && url.pathname.match(/^\/([\w-]+)\/([\w.-]+)\/pull\/([1-9]\d*)\/?$/);
-      if (!match || !anchor.textContent.trim() || anchor.closest('.avatar') || anchor.getAttribute('aria-label')?.startsWith('comments')) continue;
-      const row = anchor.closest('.js-issue-row, [id^="issue_"], [data-testid="list-row"], .Box-row, li:has([data-testid="listitem-title-link"])');
+      const key = url.origin === location.origin && taskKey(url.pathname);
+      if (!key || !anchor.textContent.trim() || anchor.closest('.avatar') || anchor.getAttribute('aria-label')?.startsWith('comments')) continue;
+      const row = anchor.closest('.js-issue-row, [id^="issue_"], [data-testid="list-row"], .Box-row, li:has([data-testid="listitem-title-link"]), li:has([data-testid="issue-listitem-title-link"])');
       if (!row || seen.has(row)) continue;
       seen.add(row);
-      found.push({ row, anchor, key: `${match[1]}/${match[2]}#${match[3]}`.toLowerCase() });
+      found.push({ row, anchor, key });
     }
     return found;
   }
@@ -80,7 +85,7 @@
     function open(key, labelId) {
       const repository = key.split('#')[0];
       const stay = isList() && (!listRepository() || listRepository() === repository);
-      const url = stay ? new URL(location.href) : new URL(`/${repository}/pulls`, location.origin);
+      const url = stay ? new URL(location.href) : new URL(`/${repository}/${key.includes('#issue-') ? 'issues' : 'pulls'}`, location.origin);
       const hash = new URLSearchParams({ 'private-label': labelId });
       if (!listRepository() && stay) hash.set('private-repo', repository);
       url.hash = hash.toString();
@@ -177,11 +182,12 @@
         view = { host, root, area, name, count, empty };
       }
       const name = `Private label: ${label?.name || 'Unavailable label'}`;
-      const count = `${matches} of ${rows.length} PRs on this page`;
+      const noun = rows.some(row => row.key.includes('#issue-')) ? 'items' : 'PRs';
+      const count = `${matches} of ${rows.length} ${noun} on this page`;
       if (view.name.textContent !== name) view.name.textContent = name;
       if (view.count.textContent !== count) view.count.textContent = count;
       view.empty.hidden = matches > 0;
-      view.empty.textContent = label ? 'No PRs on this page have this private label. Try another GitHub page or clear the filter.' : 'This label was deleted or is unavailable in this browser. Clear the filter to show all PRs.';
+      view.empty.textContent = label ? `No ${noun} on this page have this private label. Try another GitHub page or clear the filter.` : 'This label was deleted or is unavailable in this browser. Clear the filter to show all rows.';
       decoratePagination(filter);
       return true;
     }
@@ -189,5 +195,5 @@
     return { sync, open };
   }
 
-  globalThis.GitHubTaskTrackerFilter = { create, collectRows };
+  globalThis.GitHubTaskTrackerFilter = { create, collectRows, isList, taskKey };
 })();

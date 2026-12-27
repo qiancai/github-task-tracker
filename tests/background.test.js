@@ -27,7 +27,8 @@ test('worker serializes tab writes, broadcasts updates, and recovers after rejec
   };
   await import('../src/background.js');
   const updates = [];
-  connect({ name: 'github-task-tracker', sender: { id: 'test-extension' }, postMessage: value => updates.push(value), onDisconnect: { addListener() {} } });
+  let disconnect;
+  connect({ name: 'github-task-tracker', sender: { id: 'test-extension' }, postMessage: value => updates.push(value), onDisconnect: { addListener(fn) { disconnect = fn; } } });
   const send = operation => new Promise(resolve => listener({ scope: 'github-task-tracker', ...operation }, { id: 'test-extension' }, resolve));
   assert.equal((await send({ type: 'get' })).data.labels.length, 4);
   assert.deepEqual(access, { accessLevel: 'TRUSTED_CONTEXTS' });
@@ -40,6 +41,13 @@ test('worker serializes tab writes, broadcasts updates, and recovers after rejec
   assert.deepEqual(stored[STORAGE_KEY].pullRequests['a/b#1'], ['pending-self', 'wait-review']);
   assert.deepEqual(stored[STORAGE_KEY].pullRequests['a/b#2'], ['pending-engineer']);
   assert.equal(updates.length, 3);
+  let checked = false;
+  Object.defineProperty(chrome.runtime, 'lastError', { get() {
+    checked = true;
+    return { message: 'The page keeping the extension port is moved into back/forward cache, so the message channel is closed.' };
+  } });
+  disconnect();
+  assert.ok(checked, 'The worker must read lastError in the disconnect callback');
   const snapshot = structuredClone(stored);
   assert.equal((await send({ type: 'addLabelsToPRs', keys: ['a/b#1', 'a/b#404'], labelIds: ['pending-engineer'], newLabel: { id: 'batch-new', name: 'Batch new', color: '#123456' } })).ok, false);
   assert.deepEqual(stored, snapshot, 'Failed batch changed persistent data');

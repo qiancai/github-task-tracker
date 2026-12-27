@@ -3,6 +3,7 @@
   let state;
   let timer;
   let port;
+  let cached = false;
   const widgets = new Map();
   const filterView = globalThis.GitHubTaskTrackerFilter.create({ getState: () => state });
   const style = `${globalThis.GitHubTaskTrackerLabelOrder.styles}
@@ -72,7 +73,7 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
     const add = element('span', '', 'add');
     add.append(globalThis.GitHubTaskTrackerLabelPicker.plusIcon());
     widget.summary.replaceChildren(add);
-    widget.summary.setAttribute('aria-label', `Edit private labels for ${widget.key}`);
+    widget.summary.setAttribute('aria-label', `Edit private labels for ${widget.key.replace('#issue-', ' issue #')}`);
     // Preserve focus during storage broadcasts by rebuilding only closed editors.
     if (!widget.details.open) renderChoices(widget);
   }
@@ -83,13 +84,13 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
     const name = element('button', '', 'label-name');
     name.type = 'button';
     name.dataset.labelId = label.id;
-    name.title = `Show PRs with “${label.name}” in ${widget.key.split('#')[0]}`;
+    name.title = `Show matches with “${label.name}” in ${widget.key.split('#')[0]}`;
     name.setAttribute('aria-label', name.title);
     name.append(...tag.childNodes);
     const remove = element('button', '×', 'remove-label');
     remove.type = 'button';
     remove.dataset.labelId = label.id;
-    remove.title = `Remove “${label.name}” from this PR`;
+    remove.title = `Remove “${label.name}” from this task`;
     remove.setAttribute('aria-label', remove.title);
     remove.disabled = widget.removing.has(label.id);
     name.addEventListener('click', () => filterView.open(widget.key, label.id));
@@ -163,7 +164,7 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
     const cancel = element('button', 'Cancel');
     cancel.type = 'button';
     actions.append(submit, cancel);
-    form.append(label, fields, actions, element('p', 'Also available on your other PRs.', 'create-hint'));
+    form.append(label, fields, actions, element('p', 'Also available on your other tasks.', 'create-hint'));
     const close = () => {
       form.hidden = true;
       toggle.hidden = false;
@@ -263,16 +264,11 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
     refresh(widget);
   }
 
-  function isList() {
-    return /^\/[^/]+\/[^/]+\/pulls\/?$/.test(location.pathname) || /^\/pulls(?:\/(?:assigned|mentioned|review-requested))?\/?$/.test(location.pathname);
-  }
-
-  function detailKey() {
-    const match = location.pathname.match(/^\/([\w-]+)\/([\w.-]+)\/pull\/([1-9]\d*)\/?$/);
-    return match ? `${match[1]}/${match[2]}#${match[3]}`.toLowerCase() : null;
-  }
-
   function detailLabelsSection() {
+    if (/\/issues\/\d+\/?$/.test(location.pathname)) {
+      return document.querySelector('[data-testid="sidebar-labels-section"]')
+        || document.querySelector('[data-testid="issue-header"]');
+    }
     const sidebar = document.querySelector('#partial-discussion-sidebar, .discussion-sidebar');
     if (!sidebar) return null;
     return sidebar.querySelector('[data-channel-event-name="labels_updated"]')
@@ -285,16 +281,16 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
 
   function scan() {
     if (!state) return;
-    const list = isList();
+    const list = globalThis.GitHubTaskTrackerFilter.isList();
     const rows = list ? globalThis.GitHubTaskTrackerFilter.collectRows() : [];
     filterView.sync(rows);
-    const key = detailKey();
+    const key = globalThis.GitHubTaskTrackerFilter.taskKey(location.pathname);
+    const section = key ? detailLabelsSection() : null;
     for (const [anchor, widget] of widgets) {
-      const wrongPage = widget.placement === 'sidebar' ? widget.key !== key : !list;
+      const wrongPage = widget.placement === 'sidebar' ? widget.key !== key || anchor !== section : !list;
       if (!anchor.isConnected || !widget.host.isConnected || wrongPage) { widget.host.remove(); widgets.delete(anchor); }
     }
     if (key) {
-      const section = detailLabelsSection();
       if (section && !widgets.has(section)) createWidget(section, key, 'sidebar');
       return;
     }
@@ -329,7 +325,7 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
   }
 
   function connect() {
-    if (!chrome.runtime?.id) return;
+    if (cached || port || !chrome.runtime?.id) return;
     const connection = chrome.runtime.connect({ name: scope });
     port = connection;
     let receivedUpdate = false;
@@ -340,10 +336,10 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
       refreshAll();
     });
     connection.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
       if (port !== connection) return;
       port = undefined;
       // A worker can sleep between visits; reconnect without keeping it alive.
-      void chrome.runtime.lastError;
       if (chrome.runtime?.id) setTimeout(connect, 1000);
     });
     request({ type: 'get' }).then(next => {
@@ -351,7 +347,9 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
       if (port !== connection || receivedUpdate) return;
       state = next;
       refreshAll();
-    }).catch(error => console.warn('GitHub Task Tracker:', error.message));
+    }).catch(error => {
+      if (port === connection) console.warn('GitHub Task Tracker:', error.message);
+    });
   }
 
   function containsPageElement(nodes, includeWidgets = false) {
@@ -371,7 +369,21 @@ ${globalThis.GitHubTaskTrackerLabelPicker.styles}
   document.addEventListener('click', event => {
     for (const widget of widgets.values()) if (!event.composedPath().includes(widget.host)) { widget.details.open = false; }
   });
-  window.addEventListener('pageshow', scheduleScan);
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) return;
+    cached = true;
+    const previous = port;
+    port = undefined;
+    previous?.disconnect();
+  });
+  window.addEventListener('pageshow', event => {
+    // A restored document needs a new subscription and any updates missed while frozen.
+    if (event.persisted) {
+      cached = false;
+      connect();
+    }
+    scheduleScan();
+  });
   window.addEventListener('popstate', scheduleScan);
   window.addEventListener('hashchange', scheduleScan);
   function repositionPanels() {

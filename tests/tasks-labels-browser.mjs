@@ -127,7 +127,7 @@ try {
   assert.equal(await tasks.locator('th #bulk-add-labels').count(), 1);
   assert.equal(await tasks.locator('#select-all').evaluate(input => input.indeterminate), true);
   await openBulk();
-  assert.match(await dialog.locator('#add-labels-title').textContent(), /2 PRs/);
+  assert.match(await dialog.locator('#add-labels-title').textContent(), /2 tasks/);
   assert.ok(await dialog.evaluate(panel => Math.abs(panel.getBoundingClientRect().top - document.querySelector('#bulk-add-labels').getBoundingClientRect().bottom - 6) < 1), 'Bulk picker should open beside the Private labels header');
   assert.equal(await choice('wait-review').isChecked(), true);
   assert.equal(await choice('wait-review').isDisabled(), false);
@@ -175,7 +175,7 @@ try {
   await until(async () => await row(c).getByRole('button', { name: `Remove Ready to merge from ${c}`, exact: true }).count() === 1, 'External update missing');
   assert.equal(await dialog.locator('#add-label-name').inputValue(), 'Draft remains');
   assert.equal(await choice('ready-merge').isChecked(), true);
-  assert.match(await dialog.locator('#add-labels-target').textContent(), /2 selected PRs/);
+  assert.match(await dialog.locator('#add-labels-target').textContent(), /2 selected tasks/);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   // A failed storage write leaves all targets and a proposed new definition unchanged.
   await openBulk(); await choice(designer).uncheck(); await fillNewLabel('Atomic new label');
@@ -222,7 +222,7 @@ try {
   assert.deepEqual(Object.entries((await send({ type: 'get' })).pullRequests).filter(([, ids]) => ids.includes('ready-merge')).map(([key]) => key).sort(), ['demo-org/alpha#1', 'demo-org/alpha#2', 'demo-org/alpha#3']);
   assert.equal(await tasks.locator('.task-checkbox:checked').count(), 0);
   assert.ok(await tasks.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Selection column overflows mobile');
-  // Removing the final labels untracks only the three selected PRs on this page.
+  // Removing the final labels untracks only the three selected tasks on this page.
   await tasks.locator('#select-page').check(); await openBulk();
   await choice('pending-self').uncheck(); await choice('ready-merge').uncheck();
   assert.equal(await dialog.getByRole('button', { name: 'Apply labels', exact: true }).isEnabled(), true, 'Removal-only edit must be applicable');

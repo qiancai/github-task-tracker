@@ -152,10 +152,83 @@ try {
   await mkdir(join(root, 'test-results'), { recursive: true });
   await page.screenshot({ path: join(root, 'test-results/notifications.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Notification actions overflow on mobile');
+  await page.screenshot({ path: join(root, 'test-results/notifications-mobile.png'), fullPage: true });
+  await page.setViewportSize({ width: 1320, height: 950 });
+  const mirror = await context.newPage(); await mirror.goto(base + '/notifications.html');
+  await mirror.waitForSelector('.notification-item');
+  const requestsBeforeClear = (await worker.evaluate(() => globalThis.activityRequests)).length;
+  const readRow = page.locator('.notification-item:not(.unread)').first();
+  const removedId = await readRow.getAttribute('data-id');
+  await readRow.getByRole('button', { name: 'Clear', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 3, 'Single clear failed');
+  assert.equal((await send({ type: 'getActivity' })).items.some(item => item.id === removedId), false);
+  await until(async () => await mirror.locator('.notification-item').count() === 3, 'Clear did not sync to another tab');
+  await page.getByRole('button', { name: 'Read', exact: true }).click();
+  assert.equal(await page.locator('.notification-item').count(), 2);
+  assert.equal(await page.locator('.notification-status').first().textContent(), 'Read · pending');
+  await page.getByLabel('Select shown', { exact: true }).check();
+  assert.equal(await page.locator('#notification-selected-count').textContent(), '2 selected');
+  await page.screenshot({ path: join(root, 'test-results/notifications-selection.png'), fullPage: true });
+  // A failed save must keep the records and selection available for retry.
+  await page.evaluate(() => {
+    globalThis.originalSendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = message => message.type === 'clearActivity'
+      ? Promise.resolve({ ok: false, error: 'Fixture clear failed' }) : globalThis.originalSendMessage(message);
+  });
+  await page.getByRole('button', { name: 'Clear selected', exact: true }).click();
+  await page.getByText('Fixture clear failed', { exact: true }).waitFor();
+  assert.equal(await page.locator('.notification-item').count(), 2);
+  assert.equal(await page.locator('.notification-select:checked').count(), 2);
+  await page.evaluate(() => { chrome.runtime.sendMessage = globalThis.originalSendMessage; });
+  await page.getByRole('button', { name: 'Clear selected', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 1, 'Bulk clear failed');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.locator('.notification-item.unread').waitFor();
+  assert.equal(await page.locator('.notification-item').count(), 1, 'Clearing read records must preserve the unread notification');
+  await page.locator('.notification-item.unread').getByRole('button', { name: 'Clear', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 0, 'Unread clear failed');
+  assert.equal(await page.locator('.notification-count').isVisible(), false);
+  assert.equal(await page.locator('#notification-selection').isVisible(), false);
+  assert.deepEqual((await send({ type: 'get' })).pullRequests['demo-org/project#101'], ['wait-review']);
+  assert.equal(Object.keys((await send({ type: 'getActivity' })).targets).length, 1, 'Clearing must preserve monitoring');
+  assert.equal((await worker.evaluate(() => globalThis.activityRequests)).length, requestsBeforeClear, 'Clearing must not request GitHub');
+  await page.reload(); await page.locator('#notification-empty:not([hidden])').waitFor();
+  assert.equal(await page.locator('.notification-item').count(), 0, 'Cleared records returned after reload');
+  await mirror.close();
+  // Bulk clearing is limited to visible records and the active PR filter.
+  const seeded = await send({ type: 'getActivity' });
+  seeded.items = Array.from({ length: 55 }, (_, index) => ({ id: `fixture-${index}`, key: index < 52 ? 'demo-org/project#101' : 'demo-org/other#9',
+    title: `Example notification ${index}`, actor: 'demo-alex', kind: 'comment', at: Date.now() - index * 1000,
+    url: `https://github.com/demo-org/project/pull/101#issuecomment-${index}`, summary: 'Example feedback', count: 0, read: index % 2 === 0 }));
+  await worker.evaluate(data => chrome.storage.local.set({ githubTaskTrackerActivity: data }), seeded);
+  await until(async () => await page.locator('.notification-item').count() === 50, 'Initial page must show only 50 notifications');
+  await page.getByLabel('Select shown', { exact: true }).check();
+  assert.equal(await page.locator('#notification-selected-count').textContent(), '50 selected');
+  await page.getByRole('button', { name: 'Unread', exact: true }).click();
+  assert.equal(await page.locator('#notification-selected-count').textContent(), '0 selected', 'Changing filters must reset the selection');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await page.getByLabel('Select shown', { exact: true }).check();
+  await page.getByRole('button', { name: 'Clear selected', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 5, 'Bulk clear removed records beyond the visible page');
+  await page.evaluate(() => { location.hash = new URLSearchParams({ pr: 'demo-org/project#101' }).toString(); });
+  await until(async () => await page.locator('.notification-item').count() === 2, 'PR filter did not apply');
+  await page.getByLabel('Select shown', { exact: true }).check();
+  await page.getByRole('button', { name: 'Clear selected', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 3, 'PR-scoped clear failed');
+  assert.ok((await send({ type: 'getActivity' })).items.every(item => item.key === 'demo-org/other#9'), 'PR-scoped clear affected another PR');
+  await page.locator('#clear-pr').click();
+  await page.waitForSelector('.notification-item');
+  await page.getByLabel('Select shown', { exact: true }).check();
+  await page.getByRole('button', { name: 'Clear selected', exact: true }).click();
+  await until(async () => (await send({ type: 'getActivity' })).items.length === 0, 'Final batch clear failed');
+
+  await page.screenshot({ path: join(root, 'test-results/notifications-empty.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Mobile page overflows');
   await send({ type: 'setLabel', key: 'demo-org/project#101', labelId: 'wait-review', selected: false });
   assert.equal(Object.keys((await send({ type: 'getActivity' })).targets).length, 0);
-  assert.equal((await send({ type: 'getActivity' })).items.length, 4, 'Untracking deleted history');
+  assert.equal((await send({ type: 'getActivity' })).items.length, 0, 'Untracking restored cleared history');
   assert.deepEqual(errors, []);
-  console.log('Notifications: opt-in baseline, review grouping, bot/self filtering, desktop dispatch, deduplication, unread state, pagination, error reporting, task markers, global 429 cooldown and responsive layout passed.');
+  console.log('Notifications: opt-in baseline, review grouping, bot/self filtering, desktop dispatch, deduplication, unread state, pagination, error reporting, task markers, global 429 cooldown, single/bulk clearing, failure recovery, cross-tab sync and responsive layout passed.');
 } finally { await context?.close(); await rm(profile, { recursive: true, force: true }); }

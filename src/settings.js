@@ -1,3 +1,4 @@
+import './label-order.js';
 import { validateState, MAX_IMPORT_BYTES, trackedPRKeys } from './model.js';
 
 const $ = selector => document.querySelector(selector);
@@ -6,6 +7,31 @@ let activity;
 let pendingImport;
 let busy = false;
 let pendingDeleteId = null;
+
+const orderStyle = document.createElement('style');
+orderStyle.textContent = globalThis.GitHubTaskTrackerLabelOrder.styles;
+document.head.append(orderStyle);
+const labelOrder = globalThis.GitHubTaskTrackerLabelOrder.create($('#labels'), {
+  move: async operation => {
+    // Reordering must not discard label names or colors that are still being edited.
+    const drafts = state.labels.map(label => {
+      const row = [...$('#labels').children].find(row => row.dataset.orderId === label.id);
+      return { id: label.id, name: row?.querySelector('input[type=text]').value, color: row?.querySelector('input[type=color]').value,
+        changedName: row?.querySelector('input[type=text]').value !== label.name,
+        changedColor: row?.querySelector('input[type=color]').value !== label.color };
+    });
+    if (await mutate(operation, 'Label order saved. Your label pickers use this order.')) {
+      for (const draft of drafts) {
+        const row = [...$('#labels').children].find(row => row.dataset.orderId === draft.id);
+        if (!row) continue;
+        if (draft.changedName) row.querySelector('input[type=text]').value = draft.name;
+        if (draft.changedColor) row.querySelector('input[type=color]').value = draft.color;
+      }
+    }
+  },
+  error: message => notify(message, true),
+  disabled: () => busy || $('#delete-dialog').open || pendingDeleteId !== null
+});
 
 $('#delete-dialog').addEventListener('close', () => {
   const id = pendingDeleteId;
@@ -54,7 +80,7 @@ function render() {
   $('#preview-labels').replaceChildren();
   $('#label-count').textContent = state.labels.length;
   const count = trackedPRKeys(state).length;
-  $('#data-summary').textContent = `${state.labels.length} labels · ${count} tracked pull request${count === 1 ? '' : 's'}`;
+  $('#data-summary').textContent = `${state.labels.length} labels · ${count} tracked task${count === 1 ? '' : 's'}`;
   if (!state.labels.length) $('#labels').append(node('p', 'No labels yet. Add your first one below.', 'hint'));
   state.labels.forEach((label, index) => {
     const form = node('form', '', 'label-row');
@@ -64,10 +90,10 @@ function render() {
     name.type = 'text'; name.value = label.name; name.required = true; name.maxLength = 60;
     name.setAttribute('aria-label', `Name for ${label.name}`);
     const usage = Object.values(state.pullRequests).filter(ids => ids.includes(label.id)).length;
-    const countNode = node('a', `${usage} PR`, 'usage');
+    const countNode = node('a', `${usage} task${usage === 1 ? '' : 's'}`, 'usage');
     countNode.href = `tasks.html#${new URLSearchParams({ label: label.id })}`;
-    countNode.setAttribute('aria-label', `View PRs with ${label.name} across repositories`);
-    countNode.title = `Used on ${usage} pull requests`;
+    countNode.setAttribute('aria-label', `View tasks with ${label.name} across repositories`);
+    countNode.title = `Used on ${usage} task${usage === 1 ? '' : 's'}`;
     const save = node('button', 'Save'); save.type = 'submit';
     const remove = node('button', '×', 'delete'); remove.type = 'button';
     remove.setAttribute('aria-label', `Delete ${label.name}`);
@@ -76,7 +102,7 @@ function render() {
     toggle.dataset.watchLabel = label.id;
     toggle.setAttribute('aria-label', `Notify on new activity for ${label.name}`);
     watch.append(toggle, 'Notify');
-    watch.title = 'Check PRs with this label for new feedback every five minutes.';
+    watch.title = 'Check tasks with this label for new feedback every five minutes.';
     toggle.addEventListener('change', async () => {
       toggle.disabled = true;
       try {
@@ -85,7 +111,7 @@ function render() {
       } catch (error) { toggle.checked = !toggle.checked; notify(error.message, true); }
       finally { toggle.disabled = false; }
     });
-    form.append(color, name, countNode, watch, save, remove);
+    form.append(labelOrder.handle(form, label), color, name, countNode, watch, save, remove);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       await mutate({ type: 'saveLabel', label: { id: label.id, name: name.value, color: color.value } }, 'Label saved. Your GitHub lists update automatically.');
@@ -94,7 +120,7 @@ function render() {
       const dialog = $('#delete-dialog');
       // Keep one confirmation target until its close event has been handled.
       if (busy || dialog.open || pendingDeleteId !== null) return;
-      $('#delete-description').textContent = `“${label.name}” will be removed from all PRs using it. This cannot be undone without a backup.`;
+      $('#delete-description').textContent = `“${label.name}” will be removed from all tasks using it. This cannot be undone without a backup.`;
       pendingDeleteId = label.id;
       dialog.returnValue = '';
       dialog.showModal();
@@ -143,7 +169,7 @@ $('#import').addEventListener('change', async event => {
   try {
     if (file.size > MAX_IMPORT_BYTES) throw new Error('The backup is too large. Maximum file size is 5 MB.');
     pendingImport = validateState(JSON.parse(await file.text()));
-    $('#import-summary').textContent = `${pendingImport.labels.length} labels and ${trackedPRKeys(pendingImport).length} pull requests, including ${Object.keys(pendingImport.notes).length} notes, in “${file.name}”.`;
+    $('#import-summary').textContent = `${pendingImport.labels.length} labels and ${trackedPRKeys(pendingImport).length} tasks, including ${Object.keys(pendingImport.notes).length} notes, in “${file.name}”.`;
     $('#import-preview').hidden = false;
     $('#confirm-import').focus();
     notify('Backup checked. Review it below before replacing your data.');

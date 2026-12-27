@@ -25,7 +25,7 @@ async function readState() {
 }
 const monitor = chrome.alarms && chrome.offscreen
   ? createActivityMonitor({ serialize, readState, ensureStorageAccess }) : null;
-const activityOperations = new Set(['getActivity', 'watchLabel', 'readActivity', 'checkActivity']);
+const activityOperations = new Set(['getActivity', 'watchLabel', 'readActivity', 'clearActivity', 'checkActivity']);
 const subscribers = new Set();
 async function openTasks() {
   await chrome.tabs.create({ url: chrome.runtime.getURL('tasks.html') });
@@ -33,7 +33,11 @@ async function openTasks() {
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'github-task-tracker' || port.sender?.id !== chrome.runtime.id) return;
   subscribers.add(port);
-  port.onDisconnect.addListener(() => subscribers.delete(port));
+  port.onDisconnect.addListener(() => {
+    // Chrome can close the channel when a tab enters the back/forward cache.
+    void chrome.runtime.lastError;
+    subscribers.delete(port);
+  });
 });
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

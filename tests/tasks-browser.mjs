@@ -74,9 +74,9 @@ try {
   assert.equal(await tasks.locator('#sort-field').inputValue(), 'title');
   assert.match(await tasks.locator('#sort-direction').textContent(), /Ascending/);
   assert.equal(await rows().count(), 5);
-  assert.equal(await tasks.locator('#task-count').textContent(), '5 PRs across 3 repositories');
+  assert.equal(await tasks.locator('#task-count').textContent(), '5 tasks across 3 repositories');
   assert.equal(await row('demo-org/project#101').locator('.task-title').textContent(), 'Example change 101');
-  assert.deepEqual(await tasks.locator('.task-table th').evaluateAll(headers => headers.map(header => header.innerText.trim().replace(/\s+/g, ' '))), ['', 'Pull request ↑', 'Author ↕', 'Base branch ↕', 'Private labels', 'Notes']);
+  assert.deepEqual(await tasks.locator('.task-table th').evaluateAll(headers => headers.map(header => header.innerText.trim().replace(/\s+/g, ' '))), ['', 'Title ↑', 'Author ↕', 'Base branch ↕', 'Private labels', 'Notes']);
   assert.equal(await row('demo-org/project#101').locator('.task-repository').textContent(), 'demo-org/project');
   assert.equal(await row('demo-org/project#101').locator('.task-number').textContent(), '#101');
   assert.deepEqual(await row('demo-org/project#101').locator('.task-heading').evaluate(heading => [...heading.children].map(item => item.className)), ['task-files', 'task-title', 'task-reference']);
@@ -132,19 +132,19 @@ try {
   await tasks.getByRole('button', { name: 'Clear filters', exact: true }).click(); await settled();
   assert.equal(await rows().count(), 2, 'Other label assignments were lost');
   // The settings label usage link opens a cross-repository filtered task page.
-  const usage = settings.getByRole('link', { name: 'View PRs with Pending by me across repositories', exact: true });
+  const usage = settings.getByRole('link', { name: 'View tasks with Pending by me across repositories', exact: true });
   await usage.click(); await settings.waitForURL(/tasks.html#label=pending-self$/); await settings.locator('#task-results[aria-busy="false"]').waitFor();
   assert.equal(await settings.locator('#task-rows tr').count(), 1);
   await settings.goto(base + '/settings.html'); await settings.waitForSelector('.label-row');
   await tasks.locator('#sort-field').selectOption(''); await settled();
-  // All local records are paginated, including PRs never opened in a GitHub list.
+  // All local records are paginated, including tasks never opened in a GitHub list.
   const bulk = structuredClone(initial);
   bulk.pullRequests = Object.fromEntries(Array.from({ length: 28 }, (_, index) => [`demo-org/project#${200 + index}`, ['wait-review']]));
   await send({ type: 'replace', state: bulk });
   await tasks.getByRole('button', { name: 'Clear filters', exact: true }).click(); await settled();
   assert.equal(await rows().count(), 25);
   assert.equal(await tasks.locator('#page-count').textContent(), 'Page 1 of 2');
-  // Sorting covers the entire filtered index before pagination, including uncached off-page PRs.
+  // Sorting covers the entire filtered index before pagination, including uncached off-page tasks.
   await tasks.locator('#select-page').check();
   await tasks.locator('[data-sort="title"]').click(); await settled();
   assert.equal(await rows().first().getAttribute('data-key'), 'demo-org/project#200');
@@ -244,7 +244,7 @@ try {
   await reopened.close();
   await send({ type: 'replace', state: { ...initial, pullRequests: {} } });
   await until(async () => await rows().count() === 0, 'Empty task index was not reflected');
-  assert.match(await tasks.locator('#empty-tasks').textContent(), /No tracked PRs/);
+  assert.match(await tasks.locator('#empty-tasks').textContent(), /No tracked tasks/);
   assert.deepEqual(errors, []);
   console.log('PASS: My tasks entry points, all repositories and filters, title/author/base parsing, correct merge-target branch, failures/retry/cache/concurrency, live updates, safe removal, pagination, navigation, empty states, and mobile layout.');
 } finally {

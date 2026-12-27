@@ -16,8 +16,20 @@ function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// Existing PR keys stay unchanged, including in version 1 backups.
+export const taskKeyPattern = /^[\w-]+\/[\w.-]+#(?:issue-)?[1-9]\d{0,9}$/;
+export const isIssue = key => key.includes('#issue-');
+export const taskReference = key => key.replace('#issue-', ' issue #');
+
+export function taskInfo(key) {
+  const [repository, id] = normalizeKey(key).split('#');
+  const issue = isIssue(key);
+  const number = id.replace(/^issue-/, '');
+  return { repository, number, issue, url: `https://github.com/${repository}/${issue ? 'issues' : 'pull'}/${number}` };
+}
+
 export function normalizeKey(key) {
-  requireValue(typeof key === 'string' && /^[\w-]+\/[\w.-]+#[1-9]\d{0,9}$/.test(key), 'Invalid pull request identifier.');
+  requireValue(typeof key === 'string' && taskKeyPattern.test(key), 'Invalid pull request identifier.');
   return key.toLowerCase();
 }
 
@@ -46,7 +58,7 @@ export function validateState(input) {
   requireValue(new Set(labels.map(label => label.name.toLowerCase())).size === labels.length, 'Label names must be unique.');
   requireValue(input.pullRequests && typeof input.pullRequests === 'object' && !Array.isArray(input.pullRequests), 'Invalid pull request data.');
   const entries = Object.entries(input.pullRequests);
-  requireValue(entries.length <= 10000, 'Backups can contain at most 10,000 pull requests.');
+  requireValue(entries.length <= 10000, 'Backups can contain at most 10,000 tasks.');
   const pullRequests = {};
   for (const [key, selection] of entries) {
     const normalized = normalizeKey(key);
@@ -57,7 +69,7 @@ export function validateState(input) {
   const sourceNotes = input.notes === undefined ? {} : input.notes;
   requireValue(sourceNotes && typeof sourceNotes === 'object' && !Array.isArray(sourceNotes), 'Invalid notes data.');
   const noteEntries = Object.entries(sourceNotes);
-  requireValue(noteEntries.length <= 10000, 'Backups can contain notes for at most 10,000 pull requests.');
+  requireValue(noteEntries.length <= 10000, 'Backups can contain notes for at most 10,000 tasks.');
   const notes = {};
   const noteKeys = new Set();
   for (const [key, text] of noteEntries) {
@@ -67,7 +79,7 @@ export function validateState(input) {
     requireValue(typeof text === 'string' && text.length <= MAX_NOTE_LENGTH, `Notes can contain at most ${MAX_NOTE_LENGTH.toLocaleString('en-US')} characters.`);
     if (text.trim()) notes[normalized] = text;
   }
-  requireValue(new Set([...Object.keys(pullRequests), ...Object.keys(notes)]).size <= 10000, 'Backups can contain at most 10,000 pull requests.');
+  requireValue(new Set([...Object.keys(pullRequests), ...Object.keys(notes)]).size <= 10000, 'Backups can contain at most 10,000 tasks.');
   return { version: 1, labels, pullRequests, notes };
 }
 
@@ -76,7 +88,7 @@ export function applyOperation(current, operation) {
   switch (operation.type) {
     case 'setNote': {
       const key = normalizeKey(operation.key);
-      requireValue(trackedPRKeys(state).includes(key), 'This PR is no longer tracked. Close the note editor.');
+      requireValue(trackedPRKeys(state).includes(key), 'This task is no longer tracked. Close the note editor.');
       requireValue(typeof operation.text === 'string' && operation.text.length <= MAX_NOTE_LENGTH, 'Notes can contain at most 2,000 characters.');
       requireValue(typeof operation.expectedText === 'string' && (state.notes?.[key] || '') === operation.expectedText, 'This note changed in another tab. Load the latest note before saving.');
       state.notes ||= {};
@@ -115,9 +127,9 @@ export function applyOperation(current, operation) {
     }
     case 'addLabelsToPRs':
     case 'updateLabelsOnPRs': {
-      requireValue(Array.isArray(operation.keys) && operation.keys.length > 0 && operation.keys.length <= 1000, 'Select between 1 and 1,000 PRs.');
+      requireValue(Array.isArray(operation.keys) && operation.keys.length > 0 && operation.keys.length <= 1000, 'Select between 1 and 1,000 tasks.');
       const keys = [...new Set(operation.keys.map(normalizeKey))];
-      requireValue(keys.every(key => state.pullRequests[key]?.length), 'A selected PR is no longer tracked. Close this dialog and select your PRs again.');
+      requireValue(keys.every(key => state.pullRequests[key]?.length), 'A selected task is no longer tracked. Close this dialog and select your tasks again.');
       requireValue(Array.isArray(operation.labelIds) && operation.labelIds.length <= 100, 'Choose valid labels to add.');
       requireValue(operation.labelIds.every(id => state.labels.some(label => label.id === id)), 'A selected label was removed. Choose the labels again.');
       const removals = operation.removeLabelIds === undefined ? [] : operation.removeLabelIds;

@@ -16,6 +16,8 @@ const fixture=`<!doctype html><html><head><title>PR fixture</title><style>body{f
 const detailFixture=await readFile(join(extensionPath,'docs/fixtures/github-pull.html'),'utf8');
 await context.route('https://github.com/**',route=>{
   const path=new URL(route.request().url()).pathname;
+  if (path === '/pingcap/docs/issues/88') return route.fulfill({ contentType: 'text/html', body: '<div data-testid="issue-header">Issue</div>' });
+  if (path === '/pingcap/docs/issues') return route.fulfill({ contentType: 'text/html', body: '<ul><li><a href="/pingcap/docs/issues/88" data-testid="issue-listitem-title-link">Issue</a></li></ul>' });
   return route.fulfill({contentType:'text/html',body:/\/(?:pull|issues)\/\d+\/?$/.test(path)?detailFixture:fixture});
 });
 const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
@@ -276,8 +278,22 @@ const myTasks=await openedTasks;
 await myTasks.waitForURL(base+'/tasks.html');
 await myTasks.locator('#task-results[aria-busy="false"]').waitFor();
 assert.ok(await myTasks.locator('#task-rows tr').count()>0,'Editor My tasks entry did not load saved PRs');
-// Non-PR pages still receive no controls, even if they have similar sidebar markup.
-await tab2.goto('https://github.com/pingcap/docs/issues/24528');
+// Issue controls follow the sidebar when GitHub renders it after the header.
+const issueKey = 'pingcap/docs#issue-88';
+await tab2.goto('https://github.com/pingcap/docs/issues/88');
+await tab2.waitForSelector('[data-testid="issue-header"] + [data-gtt]');
+await tab2.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div data-testid="sidebar-labels-section">Labels</div>'));
+await tab2.waitForSelector('[data-testid="sidebar-labels-section"] + [data-gtt]');
+assert.equal(await tab2.locator('[data-gtt]').count(), 1);
+await shadow(tab2, 'summary', 'n=>n.click()', issueKey);
+await shadow(tab2, '.choices input', 'n=>n.click()', issueKey);
+await until(async () => (await getState()).pullRequests[issueKey]?.length === 1, 'Issue label was not saved');
+await shadow(tab2, '.label-name', 'n=>n.click()', issueKey);
+await tab2.waitForURL('https://github.com/pingcap/docs/issues#private-label=*');
+await tab2.waitForSelector('[data-gtt-filter]');
+assert.equal(await shadow(tab2, '.selected-labels', 'n=>n.children.length', issueKey), 1);
+// Unrelated pages still receive no controls, even if they have similar sidebar markup.
+await tab2.goto('https://github.com/pingcap/docs/discussions/24528');
 await tab2.waitForTimeout(200);assert.equal(await tab2.locator('[data-gtt]').count(),0);
 assert.deepEqual(errors,[]);
 console.log('PASS: cross removal and keyboard removal, failed saves, list/detail sync, inline creation, filtering recovery, backups, and responsive layout.');
